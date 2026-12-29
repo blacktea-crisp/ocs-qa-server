@@ -66,6 +66,26 @@ def handle_search(
     images: list[str] | None = None,
     answer_trust: str | None = None,
 ) -> SearchResult:
+    """对外入口：同题并发合并（single-flight）。同一道题同时多个请求只真正调用一次模型，其余复用结果。"""
+    from app.llm import ratelimit
+
+    t_norm = _norm_type(qtype)
+    o_norm = _norm_options(options)
+    key = f"{repo.compute_qkey(title or '', o_norm, t_norm)}|{_resolve_trust_mode(answer_trust)}"
+    with ratelimit.single_flight(key):
+        return _handle_search_inner(
+            title=title, qtype=qtype, options=options, images=images, answer_trust=answer_trust
+        )
+
+
+def _handle_search_inner(
+    *,
+    title: str,
+    qtype: str | None,
+    options,
+    images: list[str] | None = None,
+    answer_trust: str | None = None,
+) -> SearchResult:
     settings = get_settings()
     request_id = uuid.uuid4().hex
     t0 = time.perf_counter()
@@ -146,7 +166,10 @@ def handle_search(
             if settings.enable_vision and (images or vision.extract_image_urls(title, opts)):
                 vst = time.perf_counter()
                 try:
-                    vision_text, vusage, urls = vision.recognize(title, opts, images)
+                    from app.llm import ratelimit as _rl
+
+                    with _rl.acquire_slot():
+                        vision_text, vusage, urls = vision.recognize(title, opts, images)
                     prompt_tokens += vusage.get("prompt_tokens", 0)
                     completion_tokens += vusage.get("completion_tokens", 0)
                     rec.step(
@@ -215,7 +238,10 @@ def handle_search(
                     output_data={},
                 )
                 try:
-                    ans, usage = answerer.answer(effective_title, qtype, opts)
+                    from app.llm import ratelimit as _rl
+
+                    with _rl.acquire_slot():
+                        ans, usage = answerer.answer(effective_title, qtype, opts)
                     prompt_tokens += usage.get("prompt_tokens", 0)
                     completion_tokens += usage.get("completion_tokens", 0)
                     rec.step(

@@ -97,6 +97,11 @@
           <label style="width:200px">启用识图</label>
           <select id="enable_vision" style="width:200px"><option value="true">启用</option><option value="false">禁用</option></select>
         </div>
+        <div class="row">
+          <label style="width:200px">大模型并发上限</label>
+          <input id="llm_max_concurrency" type="number" min="0" max="50" style="width:120px" value="2" />
+          <span class="muted" style="font-size:12px">同时在跑的模型请求数（0=不限，推荐 2~3；同一题同时请求自动合并为一次调用）</span>
+        </div>
         <button onclick="saveSettings()">保存答题设置</button>
         <span id="msg" class="muted" style="margin-left:12px"></span>
       </div>
@@ -316,6 +321,7 @@
         document.getElementById("default_answer_trust").value = e.default_answer_trust;
         document.getElementById("enable_llm").value = String(e.enable_llm);
         document.getElementById("enable_vision").value = String(e.enable_vision);
+        document.getElementById("llm_max_concurrency").value = e.llm_max_concurrency ?? 2;
       } catch (err) {
         document.getElementById("msg").innerHTML = `<span class="red">读取设置失败: ${err.message}</span>`;
       }
@@ -325,6 +331,7 @@
         default_answer_trust: document.getElementById("default_answer_trust").value,
         enable_llm: document.getElementById("enable_llm").value,
         enable_vision: document.getElementById("enable_vision").value,
+        llm_max_concurrency: parseInt(document.getElementById("llm_max_concurrency").value || "2", 10),
       };
       try {
         await api("/api/admin/settings", { method: "PUT", body: JSON.stringify(body) });

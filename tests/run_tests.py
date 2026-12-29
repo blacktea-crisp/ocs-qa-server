@@ -573,6 +573,51 @@ class Test032Shuffle(BaseCase):
         self.assertTrue(r.json()["results"][0]["ok"])
 
 
+class Test033CacheFix(BaseCase):
+    def test_qkey_ignores_option_label_prefix(self):
+        from app.store import repository as repo
+        k1 = repo.compute_qkey("哪些是水果？", ["A. 苹果", "B. 香蕉"], "multiple")
+        k2 = repo.compute_qkey("哪些是水果？", ["香蕉", "苹果"], "multiple")  # 无前缀 + 乱序
+        k3 = repo.compute_qkey("哪些是水果？", ["（B）香蕉", "A、苹果"], "multiple")
+        self.assertEqual(k1, k2)
+        self.assertEqual(k1, k3)
+
+    def test_llm_letter_or_prefixed_answer_stored_as_text_and_cached(self):
+        from unittest import mock as _m
+        # 模拟模型返回带前缀文本 "D. 表现更加优异"
+        def fake_ans(title, qtype, options):
+            return "D. 表现更加优异", {"prompt_tokens": 1, "completion_tokens": 1, "model": "m", "_raw": "D. 表现更加优异"}
+
+        opts = ["一样出色", "不如人意", "无法比较", "表现更加优异"]
+        with _m.patch("app.llm.answerer.answer", fake_ans):
+            r = self.client.post("/search", json={"title": "处理大量数据表现如何", "type": "single", "options": opts}).json()
+        self.assertEqual(r["answer"], "表现更加优异")
+
+        # 第二次请求：选项带 A. 前缀且乱序 -> 应直接命中题库（store_hit）
+        r2 = self.client.post("/search", json={
+            "title": "处理大量数据表现如何", "type": "single",
+            "options": ["C. 无法比较", "A. 一样出色", "D. 表现更加优异", "B. 不如人意"],
+        }).json()
+        self.assertEqual(r2["source"], "store")
+        self.assertEqual(r2["answer"], "表现更加优异")
+
+    def test_legacy_qkey_letter_answer_migrated_on_lookup(self):
+        # 手工构造 0.3.2 之前的旧 qkey（选项带前缀），且答案存的是字母 "C"
+        from app.store import repository as repo
+        from app.store.models import AnswerSource, AnswerStatus
+        opts = ["A. 批归一化层", "B. 循环层", "C. 卷积层", "D. 最大池化层"]
+        title = "FCN网络全连接层改成了什么"
+        old_qk = repo.compute_legacy_qkey(title, opts, "single")
+        repo.upsert_question(old_qk, title, repo.normalize(title), "single", opts)
+        repo.upsert_answer(old_qk, "C", AnswerSource.LLM, AnswerStatus.CANDIDATE, 0.5, record_submission=False)
+
+        # 这次选项不带 A. 前缀（与题库写入时不同） -> 仍应命中，并把字母 C 翻译为文本返回
+        clean_opts = ["卷积层", "循环层", "最大池化层", "批归一化层"]  # 乱序：文本答案 C 原指 "卷积层"
+        r = self.client.post("/search", json={"title": title, "type": "single", "options": clean_opts}).json()
+        self.assertEqual(r["source"], "store")
+        self.assertEqual(r["answer"], "卷积层")
+
+
 if __name__ == "__main__":
     verbosity = 2 if "-v" in sys.argv else 1
     loader = unittest.TestLoader()

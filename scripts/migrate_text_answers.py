@@ -41,9 +41,17 @@ def main() -> None:
             opts = json.loads(d.get("options_json") or "[]")
         except Exception:
             opts = []
-        new_ans = to_option_text_answer(d["answer"], opts, d["type"])
-        if new_ans and new_ans.strip() != (d["answer"] or "").strip():
-            to_update.append((d["id"], d["answer"], new_ans))
+        if d["type"] == "judgement":
+            from app.llm.answerer import normalize_judgement_answer
+
+            new_ans = normalize_judgement_answer(d["answer"], opts)
+            # 若返回空（说明不是对错词，可能是误判题型），保留原文不强行改
+            if new_ans and new_ans != d["answer"]:
+                to_update.append((d["id"], d["answer"], new_ans))
+        else:
+            new_ans = to_option_text_answer(d["answer"], opts, d["type"])
+            if new_ans and new_ans.strip() != (d["answer"] or "").strip():
+                to_update.append((d["id"], d["answer"], new_ans))
 
     print(f"扫描 {len(rows)} 条答案，需将字母/带前缀答案转为文本的共 {len(to_update)} 条：")
     for _id, old, new in to_update[:40]:

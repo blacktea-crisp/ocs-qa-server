@@ -27,11 +27,13 @@ def _strip_opt_prefix(opt: str) -> str:
 
 
 def map_letter_answer(answer: str, options: list[str], qtype: str) -> str:
-    """把字母答案（B / BD / B#D）按当前 options 顺序映射为选项文本，抗选项乱序。"""
+    """把字母答案（B / BD / B#D）按当前 options 顺序映射为选项文本，抗选项乱序。判断题统一输出 对/错。"""
     import re
 
     if qtype == "judgement":
-        return answer
+        from app.llm.answerer import normalize_judgement_answer
+
+        return normalize_judgement_answer(answer, options)
     opts = [_strip_opt_prefix(o) for o in (options or []) if _strip_opt_prefix(o)]
     if len(opts) < 2:
         return answer
@@ -71,8 +73,18 @@ def ingest_one(item: dict) -> dict:
 
         answer = _re.sub(r"\s*[，,、；;|]\s*", "#", answer)
         answer = "#".join(x.strip() for x in answer.split("#") if x.strip())
+
+    # 题型自纠：标成 judgement 但选项不是对错性质（>=3 个非对错选项）时自动修正为 single
+    if qtype == "judgement" and len(options) >= 3:
+        qtype = "multiple" if "多选" in title else "single"
+
     if answer:
-        answer = map_letter_answer(answer, options, qtype)
+        if qtype == "judgement":
+            from app.llm.answerer import normalize_judgement_answer
+
+            answer = normalize_judgement_answer(answer, options)
+        else:
+            answer = map_letter_answer(answer, options, qtype)
     if not title or not answer:
         return {"ok": False, "error": "题目与答案不能为空"}
 

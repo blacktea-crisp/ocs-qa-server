@@ -164,8 +164,41 @@ def handle_search(
             if vision_text:
                 effective_title = f"{title}\n[图片识别内容]\n{vision_text}"
 
-            # ---- 3. 大模型答题 ----
-            if settings.enable_llm:
+            # ---- 3. 大模型答题（可选：自动多模型核验开关）----
+            from app.llm import verifier as _verifier
+
+            if settings.enable_llm and _verifier.is_multi_verify_enabled():
+                # 自动多模型核验：并行调用勾选档案，共识直接可信，分歧保留冲突候选
+                mst = time.perf_counter()
+                try:
+                    mv = _verifier.verify_question(effective_title, qtype, opts)
+                    prompt_tokens += 0
+                    rec.step(
+                        "multi_verify",
+                        input_data={"profiles": mv.get("total_profiles")},
+                        output_data={"consensus": mv.get("consensus"), "final_answer": mv.get("final_answer"),
+                                     "votes": mv.get("votes")},
+                        latency_ms=int((time.perf_counter() - mst) * 1000),
+                        ok=mv.get("ok_count", 0) > 0,
+                        error=None if mv.get("ok_count", 0) > 0 else "多模型均无有效返回",
+                    )
+                    if mv.get("ok_count", 0) > 0:
+                        final_answer = mv.get("final_answer")
+                        answer_status = "trusted" if mv.get("consensus") else "conflict"
+                        store_answer_id = None
+                        if final_answer:
+                            # 记录 answer_submissions 中多模型结果已由 verify_question 写入
+                            for a in repo.list_answers(qkey):
+                                if a.answer == final_answer:
+                                    store_answer_id = a.id
+                                    break
+                    else:
+                        error_msg = "多模型核验无有效结果"
+                except Exception as me:
+                    error_msg = f"多模型核验失败: {me}"
+                    rec.step("multi_verify", output_data={}, ok=False, error=str(me))
+
+            elif settings.enable_llm:
                 lst = time.perf_counter()
                 prompt = answerer.build_prompt(effective_title, qtype, opts)
                 rec.step(
@@ -199,7 +232,10 @@ def handle_search(
                         answer_status = AnswerStatus.CANDIDATE.value
                         # ---- 5. 入库（每题都入库；LLM 答案作为候选）----
                         repo.upsert_question(qkey, title, repo.normalize(title), qtype, opts)
-                        aid = repo.upsert_answer(qkey, ans, AnswerSource.LLM, AnswerStatus.CANDIDATE, confidence=0.5)
+                        aid = repo.upsert_answer(
+                            qkey, ans, AnswerSource.LLM, AnswerStatus.CANDIDATE, confidence=0.5,
+                            model=usage.get("model", llm_model), provider=llm_provider, request_id=request_id,
+                        )
                         store_answer_id = aid
                         rec.step(
                             "store_write",

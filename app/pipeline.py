@@ -96,25 +96,21 @@ def handle_search(
     error_msg = None
 
     try:
-        # ---- 1. 题库查询（精确 qkey）----
+        # ---- 1. 题库查询（新/旧 qkey 兼容 + 相似检索）----
         st = time.perf_counter()
-        existing_q = repo.get_question(qkey)
-        chosen = repo.resolve_for_trust(qkey, trust_mode) if existing_q else None
-        sim = None
-        if chosen is None:
-            # 相似检索（选项集合须吻合；防串答案）
-            sim = repo.find_similar(title, opts, qtype, settings.similarity_threshold)
-            if sim is not None:
-                sim_qkey = sim["qkey"]
-                chosen = repo.resolve_for_trust(sim_qkey, trust_mode)
-                if chosen:
-                    qkey = sim_qkey
+        hit_qkey, chosen, exists_in_store = repo.find_stored_answer(
+            title, opts, qtype, trust_mode, settings.similarity_threshold
+        )
+        exact_question = exists_in_store
+        sim = False
+        if hit_qkey:
+            qkey = hit_qkey
         rec.step(
             "store_lookup",
             input_data={"qkey": qkey, "trust_mode": trust_mode},
             output_data={
-                "exact_question": bool(existing_q),
-                "similar": bool(sim),
+                "exact_question": exists_in_store,
+                "similar": sim,
                 "hit": chosen is not None,
                 "answer_id": chosen.id if chosen else None,
                 "status": chosen.status.value if chosen else None,
@@ -125,11 +121,23 @@ def handle_search(
         if chosen is not None:
             store_hit = True
             store_answer_id = chosen.id
-            final_answer = chosen.answer
+            # 防御：老库若存的是字母答案，必须用【该题库记录自己的选项顺序】翻译，不能用本次请求的乱序选项
+            import json as _json
+
+            from app.llm import answerer as _ans_mod
+
+            ref_opts = opts
+            qrow_for_ans = repo.get_question(chosen.qkey)
+            if qrow_for_ans and qrow_for_ans.get("options_json"):
+                try:
+                    ref_opts = _json.loads(qrow_for_ans["options_json"]) or opts
+                except Exception:
+                    ref_opts = opts
+            final_answer = _ans_mod.to_option_text_answer(chosen.answer, ref_opts, qtype)
             answer_status = chosen.status.value
             repo.increment_hit(chosen.id)
-            # 仍确保题目存在（可能在相似命中）
-            if not existing_q:
+            # 仍确保题目存在（旧 qkey 命中或相似命中时记录/回填）
+            if not repo.get_question(qkey):
                 repo.upsert_question(qkey, title, repo.normalize(title), qtype, opts)
                 rec.step("store_write", input_data={"qkey": qkey}, output_data={"backfilled_question": True})
         else:
@@ -228,12 +236,14 @@ def handle_search(
                         error=None if valid else "空答案",
                     )
                     if valid:
-                        final_answer = ans
+                        # 规范为选项文本答案（模型可能返回 "D" / "D. xxx"，转为选项原文抗乱序）
+                        ans_norm = answerer.to_option_text_answer(ans, opts, qtype)
+                        final_answer = ans_norm
                         answer_status = AnswerStatus.CANDIDATE.value
                         # ---- 5. 入库（每题都入库；LLM 答案作为候选）----
                         repo.upsert_question(qkey, title, repo.normalize(title), qtype, opts)
                         aid = repo.upsert_answer(
-                            qkey, ans, AnswerSource.LLM, AnswerStatus.CANDIDATE, confidence=0.5,
+                            qkey, ans_norm, AnswerSource.LLM, AnswerStatus.CANDIDATE, confidence=0.5,
                             model=usage.get("model", llm_model), provider=llm_provider, request_id=request_id,
                         )
                         store_answer_id = aid
@@ -245,7 +255,12 @@ def handle_search(
                     else:
                         error_msg = "大模型未给出有效答案"
                 except Exception as le:
-                    error_msg = f"大模型调用失败: {le}"
+                    le_str = str(le)
+                    if "401" in le_str or "authentication" in le_str.lower() or "unauthorized" in le_str.lower():
+                        error_msg = "大模型鉴权失败(401)：请在设置页检查模型 API Key 或重新登录对应账户"
+                    else:
+                        # 截断过长错误，避免 OCS 提示框刷屏
+                        error_msg = f"大模型调用失败: {le_str[:120]}"
                     rec.step("llm_response", output_data={}, ok=False, error=str(le),
                              latency_ms=int((time.perf_counter() - lst) * 1000))
             else:

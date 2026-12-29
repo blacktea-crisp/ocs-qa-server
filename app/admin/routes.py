@@ -401,7 +401,62 @@ def question_detail(qkey: str, x_admin_token: str | None = Header(default=None))
     # 相关日志（按题目精确匹配）
     logs = [l for l in logging_store.list_logs(limit=200) if (l.get("title") or "").strip() == (q["question_raw"] or "").strip()]
     q["logs"] = logs[:20]
+    # 原始提交历史
+    q["submissions"] = repo.list_submissions(qkey, limit=100)
     return q
+
+
+# ---------- 多模型核验 ----------
+
+@router.post("/verify")
+def verify_question_api(body: dict = Body(...), x_admin_token: str | None = Header(default=None)):
+    require_admin(x_admin_token)
+    from app.llm import verifier
+
+    # 支持传 qkey（从题库查）或直接给 title/type/options
+    if body.get("qkey"):
+        q = repo.get_question(body["qkey"])
+        if not q:
+            raise HTTPException(status_code=404, detail="题目不存在")
+        import json as _json
+
+        title = q["question_raw"]
+        qtype = q["type"]
+        options = _json.loads(q["options_json"] or "[]")
+    else:
+        title = body.get("title") or ""
+        qtype = body.get("type") or "unknown"
+        options = body.get("options") or []
+        if isinstance(options, str):
+            options = [o for o in options.split("\n") if o.strip()]
+    ids = body.get("profile_ids")
+    if ids is not None:
+        ids = [int(x) for x in ids]
+    return verifier.verify_question(title, qtype, options, ids)
+
+
+@router.get("/verify/settings")
+def get_verify_settings(x_admin_token: str | None = Header(default=None)):
+    require_admin(x_admin_token)
+    from app.llm import verifier
+
+    return {
+        "enable_multi_verify": verifier.is_multi_verify_enabled(),
+        "verify_profile_ids": verifier.get_verify_profile_ids(),
+    }
+
+
+@router.put("/verify/settings")
+def put_verify_settings(body: dict = Body(...), x_admin_token: str | None = Header(default=None)):
+    require_admin(x_admin_token)
+    import json as _json
+
+    if "enable_multi_verify" in body:
+        repo.set_setting("enable_multi_verify", "true" if body["enable_multi_verify"] else "false")
+    if "verify_profile_ids" in body:
+        ids = [int(x) for x in (body.get("verify_profile_ids") or [])]
+        repo.set_setting("verify_profile_ids", _json.dumps(ids))
+    return {"ok": True}
 
 
 # ---------- OCS 配置生成（网页获取/显示）----------

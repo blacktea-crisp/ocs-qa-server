@@ -36,7 +36,7 @@
         <tr>
           <td>${esc(a.answer)}</td>
           <td>${statusTag(a.status)}</td>
-          <td>${statusTag(a.source === "store" ? "store" : "llm")}</td>
+          <td>${a.source === "store" ? statusTag("store") : (a.source === "web-scrape" ? '<span class="tag trusted">采题</span>' : statusTag("llm"))}</td>
           <td class="muted">${a.confidence}</td>
           <td class="muted">${a.hit_count}</td>
           <td class="mono hint">${esc(JSON.stringify(a.answer_json))}</td>
@@ -65,6 +65,31 @@
               <span class="muted mono">qkey: ${d.qkey}</span></div>
             <div class="row" style="margin-top:10px"><b>选项：</b></div>
             <div>${opts}</div>
+            <div class="row" style="margin-top:14px">
+              <button class="sm" onclick="runVerify()" id="verify-btn">多模型核验本题</button>
+              <span class="muted" id="verify-msg"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" id="verify-panel" style="display:none">
+          <h2>多模型核验结果</h2>
+          <div class="body" id="verify-result"></div>
+        </div>
+
+        <div class="panel">
+          <h2>提交历史（原始提交保留，共 ${(d.submissions || []).length} 条）</h2>
+          <div class="body">
+            <table><thead><tr><th>时间</th><th>答案</th><th>来源</th><th>档案/模型</th><th>说明</th></tr></thead>
+            <tbody>${(d.submissions || []).map(s => `
+              <tr>
+                <td class="muted">${fmtTime(s.created_at)}</td>
+                <td>${esc(s.answer)}</td>
+                <td class="muted">${esc(s.source)}</td>
+                <td class="mono muted">${esc((s.provider || "") + (s.model ? " / " + s.model : ""))}</td>
+                <td class="muted">${esc(s.note || "")}</td>
+              </tr>`).join("") || `<tr><td colspan="5" class="muted">暂无提交历史</td></tr>`}</tbody></table>
+          </div>
           </div>
         </div>
 
@@ -101,6 +126,36 @@
       loadDetail();
     }
     function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+    async function runVerify() {
+      const msg = document.getElementById("verify-msg");
+      msg.textContent = "正在并行调用多个模型核验（可能需 10~60 秒）…";
+      document.getElementById("verify-btn").disabled = true;
+      try {
+        const r = await api("/api/admin/verify", { method: "POST", body: JSON.stringify({ qkey: QKEY }) });
+        await loadDetail(); // 先刷新答案与提交历史，再显示核验结果（避免被重绘覆盖）
+        const panel = document.getElementById("verify-panel");
+        panel.style.display = "block";
+        const summary = r.consensus
+          ? `<div class="banner"><span class="tag trusted">达成共识</span> ${esc(r.consensus_source)} · 采纳可信答案：<b>${esc(r.final_answer)}</b></div>`
+          : `<div class="banner"><span class="tag conflict">模型分歧</span> 各模型答案已保留为「待复核冲突」，请在下方答案候选中人工确认一条「设为可信」。</div>`;
+        const rows = (r.votes || []).map(v => `
+          <tr>
+            <td>${esc(v.name || "")}</td>
+            <td class="mono muted">${esc(v.model || "")}</td>
+            <td>${v.ok ? esc(v.answer) : '<span class="red">失败: ' + esc(v.error || "") + '</span>'}</td>
+            <td class="muted">${v.latency_ms || 0}ms</td>
+          </tr>`).join("");
+        document.getElementById("verify-result").innerHTML =
+          summary + `<table><thead><tr><th>档案</th><th>模型</th><th>模型答案</th><th>耗时</th></tr></thead><tbody>${rows}</tbody></table>`;
+        msg.textContent = "";
+        panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (e) {
+        msg.innerHTML = `<span class="red">核验失败: ${e.message}</span>`;
+      } finally {
+        document.getElementById("verify-btn").disabled = false;
+      }
+    }
 
     loadDetail();
   </script>

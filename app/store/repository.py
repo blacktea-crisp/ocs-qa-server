@@ -132,8 +132,16 @@ def upsert_answer(
     source: AnswerSource,
     status: AnswerStatus,
     confidence: float = 0.0,
+    *,
+    model: str = "",
+    provider: str = "",
+    request_id: str = "",
+    latency_ms: int = 0,
+    note: str = "",
+    record_submission: bool = True,
 ) -> int:
-    """写入答案。同 qkey + 同 answer 文本则更新；否则新增。
+    """写入答案。同 qkey + 同 answer 文本则合并更新主表；
+    若 record_submission=True，无论合并与否都会向 answer_submissions 记一条原始提交（保留全部原始提交）。
     与已有 trusted 冲突时把新答案标记为 conflict（并存不覆盖）。"""
     conn = get_conn()
     # 取题型以生成结构化答案
@@ -151,6 +159,8 @@ def upsert_answer(
             (max(confidence, same.confidence), source.value, status.value, aj_json, same.id),
         )
         conn.commit()
+        if record_submission:
+            add_submission(qkey, answer, source.value, provider, model, request_id, latency_ms, note)
         return same.id
 
     # 冲突检测：已有 trusted 且文本不同
@@ -163,8 +173,47 @@ def upsert_answer(
            VALUES(?,?,?,?,?,0,NULL,'[]',?,?)""",
         (qkey, answer, source.value, status.value, confidence, aj_json, _now()),
     )
+    aid = cur.lastrowid
+    conn.commit()
+    if record_submission:
+        add_submission(qkey, answer, source.value, provider, model, request_id, latency_ms, note)
+    return aid
+
+
+# ---------- 原始提交历史（answer_submissions）----------
+
+def add_submission(qkey: str, answer: str, source: str, provider: str = "", model: str = "",
+                   request_id: str = "", latency_ms: int = 0, note: str = "") -> int:
+    conn = get_conn()
+    cur = conn.execute(
+        """INSERT INTO answer_submissions(qkey, answer, source, provider, model, request_id, latency_ms, note, created_at)
+           VALUES(?,?,?,?,?,?,?,?,?)""",
+        (qkey, answer, source, provider or "", model or "", request_id or "", int(latency_ms or 0), note or "", _now()),
+    )
     conn.commit()
     return cur.lastrowid
+
+
+def list_submissions(qkey: str, limit: int = 200) -> list[dict]:
+    rows = get_conn().execute(
+        "SELECT * FROM answer_submissions WHERE qkey=? ORDER BY id DESC LIMIT ?",
+        (qkey, limit),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_trusted_exclusive(qkey: str, answer_id: int) -> None:
+    """把指定答案设为唯一可信（同题其它 trusted 降为 candidate，避免冲突串答案）。用于采题正确答案入库。"""
+    conn = get_conn()
+    conn.execute(
+        "UPDATE answers SET status='candidate', verified_at=NULL WHERE qkey=? AND id<>? AND status='trusted'",
+        (qkey, answer_id),
+    )
+    conn.execute(
+        "UPDATE answers SET status='trusted', verified_at=? WHERE id=?",
+        (_now(), answer_id),
+    )
+    conn.commit()
 
 
 def add_candidate(qkey: str, answer: str, source: AnswerSource, confidence: float = 0.0) -> None:

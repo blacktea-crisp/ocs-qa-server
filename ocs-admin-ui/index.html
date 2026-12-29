@@ -73,7 +73,8 @@
         <div class="card"><div class="label">调用错误数</div><div class="value red">${d.errors}</div></div>
         <div class="card"><div class="label">平均耗时</div><div class="value">${d.avg_latency_ms} ms</div></div>
         <div class="card"><div class="label">累计 Token</div><div class="value">${d.total_tokens}</div></div>
-        <div class="card"><div class="label">预估成本</div><div class="value">$${d.total_cost}</div></div>`;
+        <div class="card"><div class="label">预估成本</div><div class="value">$${d.total_cost}</div></div>
+        <div class="card"><div class="label">模型并发（当前/上限）</div><div class="value accent">${d.llm_active_requests ?? 0} / ${d.llm_max_concurrency ?? '-'}</div></div>`;
       drawSpark(d.recent || []);
       // 最近列表
       const recent = await api("/api/admin/logs?limit=12");

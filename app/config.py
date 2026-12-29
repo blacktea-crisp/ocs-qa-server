@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     enable_llm: bool = True
     enable_vision: bool = True
     similarity_threshold: float = 0.75
+    llm_max_concurrency: int = 2  # 大模型并发上限（默认 2）
 
     @property
     def db_file(self) -> Path:

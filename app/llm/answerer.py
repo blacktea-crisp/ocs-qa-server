@@ -68,3 +68,68 @@ def answer(title: str, qtype: str, options: list[str]) -> tuple[str, dict]:
     ]
     raw, usage = chat(messages)
     return parse_answer(raw, qtype), {**usage, "_prompt": prompt, "_raw": raw}
+
+
+def to_option_text_answer(answer: str, options: list[str], qtype: str) -> str:
+    """把模型给出的字母答案（'D' / 'BD' / 'D. 文本'）规范为选项原文（多选用 # 连接）。
+
+    目的：确保入库存储的是选项文本而非字母，抗选项乱序，也保证 OCS 缓存存文本。
+    """
+    from app.store.repository import strip_option_label, normalize_option
+
+    ans = (answer or "").strip()
+    if not ans or qtype == "judgement" or not options:
+        return ans
+
+    clean_opts = []
+    for o in options:
+        stripped = strip_option_label(o)
+        if stripped and stripped not in clean_opts:
+            clean_opts.append(stripped)
+    if not clean_opts:
+        return ans
+
+    def find_opt_by_letter(token: str) -> str | None:
+        t = token.strip().upper()
+        if len(t) == 1 and "A" <= t <= "Z":
+            idx = ord(t) - 65
+            if 0 <= idx < len(options):
+                return strip_option_label(options[idx])
+        return None
+
+    # 1) 字母 # 分隔
+    if re.fullmatch(r"[A-Za-z](\s*#\s*[A-Za-z])+", ans):
+        parts = [find_opt_by_letter(p) or p.strip() for p in ans.split("#")]
+        return "#".join(parts)
+    # 2) 多选连写字母（如 BD / AC，且不是完整选项原文）
+    if qtype == "multiple" and re.fullmatch(r"[A-Za-z]{2,8}", ans):
+        if normalize_option(ans) not in [normalize_option(o) for o in clean_opts]:
+            parts = [find_opt_by_letter(ch) for ch in ans]
+            if all(parts):
+                return "#".join(parts)
+    # 3) 单个字母
+    single_map = find_opt_by_letter(ans)
+    if single_map is not None:
+        return single_map
+
+    # 4) 多段答案（# 分隔），逐段把纯字母或 "C. xxx" 转成选项原文
+    if "#" in ans:
+        segs = [s.strip() for s in ans.split("#") if s.strip()]
+        out = []
+        for seg in segs:
+            m = find_opt_by_letter(seg)
+            if m:
+                out.append(m)
+                continue
+            seg_clean = strip_option_label(seg)
+            # 若 seg_clean 是某个选项的子集/近似，直接取选项原文
+            matched = next((o for o in clean_opts if normalize_option(o) == normalize_option(seg_clean)), None)
+            out.append(matched or seg_clean)
+        return "#".join(out) if out else ans
+
+    # 5) 单段文本带前缀（如 "C. DistBelied"）→ 匹配到对应选项原文
+    seg_clean = strip_option_label(ans)
+    if not seg_clean:
+        return ans
+    exact = next((o for o in clean_opts if normalize_option(o) == normalize_option(seg_clean)), None)
+    return exact or seg_clean

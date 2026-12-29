@@ -68,7 +68,10 @@ def _ask_one(profile: dict, title: str, qtype: str, options: list[str]) -> dict:
     try:
         prompt = answerer.build_prompt(title, qtype, options)
         msgs = [{"role": "system", "content": answerer.SYSTEM_PROMPT}, {"role": "user", "content": prompt}]
-        raw, usage = chat_with_cfg(msgs, {"base_url": profile["base_url"], "api_key": profile["api_key"], "model": model})
+        from app.llm import ratelimit as _rl
+
+        with _rl.acquire_slot():
+            raw, usage = chat_with_cfg(msgs, {"base_url": profile["base_url"], "api_key": profile["api_key"], "model": model})
         ans = answerer.parse_answer(raw, qtype)
         lat = int((time.perf_counter() - t0) * 1000)
         ok = bool(ans)

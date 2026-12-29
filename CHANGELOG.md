@@ -2,6 +2,13 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [0.3.4] - 2026-12-30
+
+### Added
+- **大模型并发上限**：默认上限 **2**（`LLM_MAX_CONCURRENCY` / 网页「设置 → 答题设置 → 大模型并发上限」实时可调，`0` 表示不限）。文本答题、识图、多模型核验的子请求共享同一并发槽位，避免 OCS 批量刷题瞬间打爆模型接口触发限流/401/超时。
+- **同题并发合并（single-flight）**：同一道题同时到达多个请求时，首个请求调用模型，后续同题请求在锁上等待后直接走题库命中，避免重复扣费与重复占用并发槽。
+- Dashboard 新增「模型并发（当前/上限）」卡片（`request_logs`/dashboard 附带 `llm_active_requests`、`llm_max_concurrency`）。
+
 ## [0.3.3] - 2026-12-30
 
 ### Fixed

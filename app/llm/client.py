@@ -132,3 +132,19 @@ def chat_with_image(text_prompt: str, image_data_url: str, model: str | None = N
         "model": model or cfg["vision_model"],
     }
     return text, usage
+
+
+def chat_with_cfg(messages: list[dict], cfg: dict, timeout: float = 40) -> tuple[str, dict]:
+    """按指定配置 cfg({base_url, api_key, model}) 调用对话（供多模型核验/网页提取等使用）。"""
+    from openai import OpenAI
+
+    client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"] or "none", timeout=timeout)
+    resp = client.chat.completions.create(
+        model=cfg["model"], messages=messages, temperature=0.1,
+    )
+    text = resp.choices[0].message.content or ""
+    return text, {
+        "model": cfg["model"],
+        "prompt_tokens": getattr(resp.usage, "prompt_tokens", 0) if resp.usage else 0,
+        "completion_tokens": getattr(resp.usage, "completion_tokens", 0) if resp.usage else 0,
+    }

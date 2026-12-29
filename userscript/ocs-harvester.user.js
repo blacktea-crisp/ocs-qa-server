@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         自建题库采题助手（OCS 题库配套）
 // @namespace    http://localhost/ocs-qa
-// @version      0.3.2
+// @version      0.3.5
 // @description  在作业/考试交卷后的答案页一键预提取题目与正确答案，预览确认后采入自建题库（采入即为可信答案）。
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -138,9 +138,32 @@
     return cleanOneLine(s);
   }
 
+  // 判断题答案 -> 固定输出 "对" 或 "错"（兼容 OCS 内置对/错词库精确匹配）
+  function normalizeJudgementText(raw, options) {
+    const opts = (options || []).map(o => String(o || '').replace(/^\s*[（(]?\s*[A-B]\s*[)）.、:：]\s*/, '').trim());
+    let s = String(raw == null ? '' : raw).trim();
+    // 字母 A/B -> 映射到对应位置选项文本再判
+    const mLetter = s.match(/^([A-B])(?:\s*[.、:：]\s*(.*))?$/i);
+    if (mLetter && opts.length >= 2) {
+      const idx = mLetter[1].toUpperCase() === 'A' ? 0 : 1;
+      if (mLetter[2] && mLetter[2].trim()) s = mLetter[2].trim();
+      else s = opts[idx] || (mLetter[1].toUpperCase() === 'A' ? '对' : '错');
+    } else if (/^[A-B]$/i.test(s)) {
+      s = s.toUpperCase() === 'A' ? '对' : '错';
+    }
+    const clean = s.replace(/[\s，,。.、:：;；"'‘’“”()（）\[\]【】]/g, '').toLowerCase();
+    if (['错','错误','否','非','不对','不正确','错的','false','f','no','0','×','x'].includes(clean)) return '错';
+    if (['对','正确','是','确定','对的','是的','正确的','true','t','yes','1','√'].includes(clean)) return '对';
+    // 长句兜底（先反后正）
+    const short = s.slice(0, 12);
+    if (/错|不对|错误|不正|非|×/.test(short)) return '错';
+    if (/对|正确|是|√/.test(short)) return '对';
+    return s;
+  }
+
   // 字母答案 -> 选项文本（抗选项乱序）：采题时按当前页选项顺序把 "BD" / "B#D" / "B" 翻译成选项原文
   function mapLetterAnswer(answer, options, qtype) {
-    if (qtype === 'judgement') return answer; // 判断题保留 正确/错误 文本
+    if (qtype === 'judgement') return normalizeJudgementText(answer, options); // 判断题统一输出 对/错，绝不存 A/B
     const opts = (options || []).map(o => String(o || '').replace(/^\s*[（(]?\s*[A-H]\s*[)）.、:：]\s*/, '').trim()).filter(Boolean);
     if (opts.length < 2) return answer; // 选项不足（如填空）不转
     const s = String(answer || '').trim();
@@ -196,8 +219,10 @@
     if (/【\s*判断|【\s*判断题|判断题[:：]|【\s*是非/.test(text)) return 'judgement';
     if (/【\s*填空|【\s*填空题|填空题[:：]/.test(text)) return 'completion';
     if (/【\s*单选|【\s*单选题|（单选|\(单选|单选题[:：]/.test(text)) return 'single';
-    if (opts.length === 2 && opts.every(o => /^(正确|错误|对|错|√|×|A|B)[.、:：\s]?/.test(o))) return 'judgement';
-    return opts.length >= 2 ? 'single' : 'completion';
+    // 判断题判定：2 个选项且是对错性质，或原文含明确判断标记；>=3 个普通文本选项绝不判为判断题
+    if (opts.length === 2 && opts.every(o => /^(正确|错误|对|错|√|×)(?:$|[.、:：\s])/i.test(o.replace(/^\s*[A-B][.、]\s*/, '')))) return 'judgement';
+    if (opts.length >= 3) return 'single';
+    return opts.length === 2 ? 'single' : 'completion';
   }
 
   // 从文本块里解析「题目 + 选项 + 正确答案」
@@ -238,8 +263,11 @@
     // 判断题答案归一
     const type = detectType(raw, options);
     if (type === 'judgement') {
-      if (/正确|^对$|^是$|√|true/i.test(answer)) answer = '正确';
-      else if (/错误|^错$|^否$|×|false/i.test(answer)) answer = '错误';
+      answer = normalizeJudgementText(answer, options);
+    }
+    if (type === 'judgement' && answer !== '对' && answer !== '错' && options.length !== 2) {
+      // 选项与判断无关且不是标准对/错选项 -> 改判为单选
+      return { title: cleanText(title), type: 'single', options, answer: cleanText(answer) };
     }
     if (type === 'completion' && answer && !answer.includes('#') && /[；;|]/.test(answer)) {
       answer = answer.split(/[；;|]/).map(s => s.trim()).filter(Boolean).join('#');

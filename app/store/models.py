@@ -10,6 +10,7 @@ class AnswerSource(str, Enum):
     STORE = "store"
     LLM = "llm"
     MERGED = "merged"
+    SCRAPE = "web-scrape"
 
 
 class AnswerStatus(str, Enum):

@@ -24,6 +24,10 @@ def dashboard(x_admin_token: str | None = Header(default=None)):
     require_admin(x_admin_token)
     stats = logging_store.dashboard_stats()
     stats["questions_total"] = repo.count_questions()
+    from app.llm import ratelimit as _rl
+
+    stats["llm_active_requests"] = _rl.active_count()
+    stats["llm_max_concurrency"] = _rl.get_max_concurrency()
     return stats
 
 
@@ -195,6 +199,8 @@ def get_settings_api(x_admin_token: str | None = Header(default=None)):
             "vision_model": llm["vision_model"],
             "llm_base_url": llm["base_url"],
             "llm_provider": llm["provider"],
+            "llm_max_concurrency": int(stored.get("llm_max_concurrency", getattr(s, "llm_max_concurrency", 2)) or 0),
+            "llm_active_requests": __import__("app.llm.ratelimit", fromlist=["active_count"]).active_count(),
             # 安全：不回显 api_key 明文，只告知是否已设置
             "llm_api_key_set": bool(llm["api_key"]),
         },
@@ -207,7 +213,7 @@ def update_settings(body: dict = Body(...), x_admin_token: str | None = Header(d
     require_admin(x_admin_token)
     allowed = {
         "default_answer_trust", "enable_llm", "enable_vision", "store_every_request",
-        "llm_model", "vision_model", "llm_base_url", "llm_api_key",
+        "llm_model", "vision_model", "llm_base_url", "llm_api_key", "llm_max_concurrency",
     }
     saved = {}
     for k, v in body.items():

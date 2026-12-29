@@ -298,7 +298,17 @@ def _handle_search_inner(
 
     latency_ms = int((time.perf_counter() - t0) * 1000)
 
-    if final_answer:
+    if final_answer is not None and str(final_answer).strip():
+        final_answer = str(final_answer).strip()  # 保证一定是字符串，避免 OCS trim() TypeError
+        if qtype == "judgement":
+            from app.llm.answerer import normalize_judgement_answer
+
+            nj = normalize_judgement_answer(final_answer, opts)
+            if nj:
+                final_answer = nj
+            elif final_answer.upper() in ("A", "B"):
+                # 极端兜底：判断题绝不返回 A/B 字母给 OCS
+                final_answer = "对" if final_answer.upper() == "A" else "错"
         result = SearchResult(
             code=1, question=title, answer=final_answer, answer_status=answer_status,
             source=AnswerSource.STORE.value if store_hit else AnswerSource.LLM.value,

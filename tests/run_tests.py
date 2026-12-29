@@ -533,6 +533,46 @@ class Test030Features(BaseCase):
         self.assertEqual(g["verify_profile_ids"], [1, 2])
 
 
+class Test032Shuffle(BaseCase):
+    def test_letter_to_text_and_shuffled_hit(self):
+        # 采题：选项 苹果/香蕉/土豆/橙子，正确答案 BD
+        r = self.client.post("/api/ingest", json={
+            "title": "哪些是水果？", "type": "multiple",
+            "options": ["A. 苹果", "B. 香蕉", "C. 土豆", "D. 橙子"],
+            "answer": "B、D",
+        })
+        self.assertEqual(r.status_code, 200)
+        # 库中存的答案应是 选项文本（香蕉#橙子），选项已去前缀
+        d = self.client.get("/api/admin/answers?qkey=" + r.json()["results"][0]["qkey"]).json()
+        ans = [a["answer"] for a in d["items"] if a["status"] == "trusted"][0]
+        self.assertEqual(ans, "香蕉#橙子")
+
+        # 乱序请求：选项顺序打乱，仍精确命中并返回文本
+        shuffled = ["土豆", "橙子", "苹果", "香蕉"]
+        r2 = self.client.post("/search", json={"title": "哪些是水果？", "type": "multiple", "options": shuffled}).json()
+        self.assertEqual(r2["code"], 1)
+        self.assertEqual(r2["answer"], "香蕉#橙子")
+        self.assertEqual(r2["source"], "store")
+
+    def test_letter_single_shuffle(self):
+        r = self.client.post("/api/ingest", json={
+            "title": "哪个是水果？", "type": "single",
+            "options": ["苹果", "土豆"], "answer": "A",
+        })
+        self.assertEqual(r.status_code, 200)
+        # 乱序后 ["土豆","苹果"] 仍返回 "苹果"
+        r2 = self.client.post("/search", json={"title": "哪个是水果？", "type": "single", "options": ["土豆", "苹果"]}).json()
+        self.assertEqual(r2["answer"], "苹果")
+
+    def test_text_answer_not_touched(self):
+        # 已是文本答案不应被改写
+        r = self.client.post("/api/ingest", json={
+            "title": "特殊题", "type": "single",
+            "options": ["A", "B", "C"], "answer": "AB",  # 选项里本身叫 A/B，这里文本 "AB" 非单个字母；单选只匹配单字母
+        })
+        self.assertTrue(r.json()["results"][0]["ok"])
+
+
 if __name__ == "__main__":
     verbosity = 2 if "-v" in sys.argv else 1
     loader = unittest.TestLoader()

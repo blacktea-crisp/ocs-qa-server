@@ -102,6 +102,22 @@
       </div>
     </div>
 
+    <!-- 多模型核验设置 -->
+    <div class="panel">
+      <h2>多模型核验（多个模型投票核对同一题）</h2>
+      <div class="body">
+        <div class="row">
+          <label style="width:200px">未命中时自动多模型核验</label>
+          <select id="mv-enabled" style="width:200px"><option value="false">关闭（单模型快答）</option><option value="true">开启</option></select>
+        </div>
+        <div style="margin-bottom:8px"><b>勾选参与核验的提供商档案：</b></div>
+        <div id="mv-profiles" style="margin-bottom:10px" class="muted">（需先在上方创建至少一个提供商档案）</div>
+        <button class="sm" onclick="saveVerifySettings()">保存核验设置</button>
+        <span id="mv-msg" class="muted" style="margin-left:10px"></span>
+        <div class="hint">结果规则：多模型答案一致或严格多数一致 → 自动设为可信(trusted)；分歧 → 全部保留为「待复核冲突(conflict)」供人工确认。题库详情页也可随时点「多模型核验本题」手动触发。</div>
+      </div>
+    </div>
+
     <!-- 获取 OCS 配置 -->
     <div class="panel">
       <h2>获取 OCS 题库配置（粘贴到 OCS 脚本）</h2>
@@ -146,7 +162,41 @@
         const act = PROFILES.find(p => p.is_active);
         document.getElementById("active-badge").textContent = act ? `当前生效：${act.name}` : "当前无激活档案";
         if (act) fillForm(act);
+        renderMvProfiles();
       } catch (e) { /* 忽略 */ }
+    }
+
+    // ---- 多模型核验设置 ----
+    let MV_IDS = [];
+    async function loadVerifySettings() {
+      try {
+        const d = await api("/api/admin/verify/settings");
+        document.getElementById("mv-enabled").value = String(d.enable_multi_verify);
+        MV_IDS = d.verify_profile_ids || [];
+        renderMvProfiles();
+      } catch (e) { /* */ }
+    }
+    function renderMvProfiles() {
+      const box = document.getElementById("mv-profiles");
+      if (!box) return;
+      if (!PROFILES.length) { box.innerHTML = "（需先在上方创建至少一个提供商档案）"; return; }
+      box.className = "";
+      box.innerHTML = PROFILES.map(p => `<label style="display:inline-block;margin-right:16px"><input type="checkbox" class="mv-chk" value="${p.id}" ${MV_IDS.includes(p.id) ? "checked" : ""} /> ${p.name}（${p.model || "-"}）</label>`).join("");
+    }
+    async function saveVerifySettings() {
+      const ids = Array.from(document.querySelectorAll(".mv-chk:checked")).map(c => parseInt(c.value));
+      const body = {
+        enable_multi_verify: document.getElementById("mv-enabled").value === "true",
+        verify_profile_ids: ids,
+      };
+      try {
+        await api("/api/admin/verify/settings", { method: "PUT", body: JSON.stringify(body) });
+        MV_IDS = ids;
+        document.getElementById("mv-msg").innerHTML = `<span class="tag trusted">已保存</span>`;
+        setTimeout(() => (document.getElementById("mv-msg").innerHTML = ""), 2000);
+      } catch (e) {
+        document.getElementById("mv-msg").innerHTML = `<span class="red">保存失败: ${e.message}</span>`;
+      }
     }
 
     function onProfileSelect() {
@@ -319,6 +369,7 @@
     })();
 
     loadSettings();
+    loadVerifySettings();
     loadProfiles();
   </script>
 </body>

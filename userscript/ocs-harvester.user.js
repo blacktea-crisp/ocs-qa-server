@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         自建题库采题助手（OCS 题库配套）
 // @namespace    http://localhost/ocs-qa
-// @version      0.3.1
+// @version      0.3.2
 // @description  在作业/考试交卷后的答案页一键预提取题目与正确答案，预览确认后采入自建题库（采入即为可信答案）。
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
@@ -138,6 +138,29 @@
     return cleanOneLine(s);
   }
 
+  // 字母答案 -> 选项文本（抗选项乱序）：采题时按当前页选项顺序把 "BD" / "B#D" / "B" 翻译成选项原文
+  function mapLetterAnswer(answer, options, qtype) {
+    if (qtype === 'judgement') return answer; // 判断题保留 正确/错误 文本
+    const opts = (options || []).map(o => String(o || '').replace(/^\s*[（(]?\s*[A-H]\s*[)）.、:：]\s*/, '').trim()).filter(Boolean);
+    if (opts.length < 2) return answer; // 选项不足（如填空）不转
+    const s = String(answer || '').trim();
+    let letters = [];
+    if (/^[A-H](\s*#\s*[A-H])+$/.test(s)) letters = s.split('#').map(x => x.trim());
+    else if (qtype === 'multiple' && /^[A-H]{2,8}$/.test(s)) letters = s.split('');
+    else if (/^[A-H]$/.test(s)) letters = [s];
+    else return answer; // 已是文本答案或非标准字母格式，保持原样
+
+    const mapped = [];
+    for (const l of letters) {
+      const idx = l.charCodeAt(0) - 65;
+      if (idx < 0 || idx >= opts.length) return answer; // 越界则不转，保底原样
+      mapped.push(opts[idx]);
+    }
+    // 去重保持顺序
+    const uniq = [...new Set(mapped)];
+    return qtype === 'multiple' || uniq.length > 1 ? uniq.join('#') : uniq[0];
+  }
+
   function getCleanRulesText() {
     return GM_getValue('ocs_clean_rules_title', '') + '\n---\n' + GM_getValue('ocs_clean_rules_opts', '') + '\n---\n' + GM_getValue('ocs_clean_rules_ans', '');
   }
@@ -145,11 +168,13 @@
   function cleanItem(item, custom) {
     const rules = custom || getCustomRules();
     const before = JSON.stringify(item);
+    const opts = (item.options || []).map(o => cleanOptionLine(o, rules.opts)).filter(Boolean);
+    const cleanAns = cleanAnswerField(item.answer, rules.ans, item.type);
     const out = {
       ...item,
       title: cleanTitleField(item.title, rules.title),
-      options: (item.options || []).map(o => cleanOptionLine(o, rules.opts)).filter(Boolean),
-      answer: cleanAnswerField(item.answer, rules.ans, item.type),
+      options: opts,
+      answer: mapLetterAnswer(cleanAns, opts, item.type),
     };
     return { item: out, changed: JSON.stringify(out) !== before };
   }

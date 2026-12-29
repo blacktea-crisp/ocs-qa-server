@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.adapter.routes import router as search_router
+from app.adapter.ingest import router as ingest_router
 from app.admin.routes import router as admin_router
 from app.config import get_settings
 from app.store.db import init_db
@@ -22,7 +23,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="OCS 自建题库后端",
-        version="0.2.1",
+        version="0.3.0",
         description="OCS 脚本题库适配 + 大模型答题 + 全链路记录 + 管理 API",
         lifespan=lifespan,
     )
@@ -34,6 +35,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(search_router)
+    app.include_router(ingest_router)
     app.include_router(admin_router)
     return app
 

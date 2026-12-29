@@ -32,8 +32,34 @@ def normalize(text: str) -> str:
     return s
 
 
+# 只剥「明确的选项标号」：后跟标点分隔符（. 、 ) : ，）或括号包裹。
+# 绝不剥字母后直接跟汉字/连字符的情况（保护 "A股"、"B超"、"C语言"、"K-均值"、"U-Net" 等正常术语）。
+_OPT_LABEL_BRACKET = re.compile(r"^[（(【\[]\s*[A-Ha-h]\s*[)）】\]]\s*[.、:：]?\s*")
+_OPT_LABEL_PUNCT = re.compile(r"^[A-Ha-h]\s*(?:[.、:：）)]|．)\s*")
+
+
+def strip_option_label(text: str) -> str:
+    s = str(text or "").strip()
+    s = _OPT_LABEL_BRACKET.sub("", s)
+    s = _OPT_LABEL_PUNCT.sub("", s)
+    return s.strip()
+
+
+def normalize_option(text: str) -> str:
+    """选项归一化：先剥掉选项字母标号（A. / A、 / （A）），再 normalize。"""
+    return normalize(strip_option_label(text))
+
+
 def compute_qkey(question: str, options: list[str], qtype: str) -> str:
-    """qkey = hash(归一化题干 + 归一化选项排序 + 题型)。选项不同 -> 不同 qkey。"""
+    """qkey = hash(归一化题干 + 归一化(去字母标号)选项排序 + 题型)。乱序/带不带 A. 前缀均得到同一 qkey。"""
+    norm_q = normalize(question)
+    norm_opts = sorted(normalize_option(o or "") for o in (options or []))
+    payload = "\n".join([norm_q, "|".join(norm_opts), (qtype or "").strip().lower()])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def compute_legacy_qkey(question: str, options: list[str], qtype: str) -> str:
+    """0.3.2 及以前的旧 qkey 算法（不剥选项前缀），仅用于兼容读取老题库数据。"""
     norm_q = normalize(question)
     norm_opts = sorted(normalize(o or "") for o in (options or []))
     payload = "\n".join([norm_q, "|".join(norm_opts), (qtype or "").strip().lower()])
@@ -282,7 +308,7 @@ def find_similar(question: str, options: list[str], qtype: str, threshold: float
     from difflib import SequenceMatcher
 
     qn = normalize(question)
-    opt_set = sorted(normalize(o or "") for o in (options or []))
+    opt_set = sorted(normalize_option(o or "") for o in (options or []))
     if not qn:
         return None
     conn = get_conn()
@@ -290,7 +316,7 @@ def find_similar(question: str, options: list[str], qtype: str, threshold: float
     best = None
     best_score = 0.0
     for r in rows:
-        r_opts = sorted(normalize(o or "") for o in json.loads(r["options_json"]))
+        r_opts = sorted(normalize_option(o or "") for o in json.loads(r["options_json"]))
         # 选项集合不吻合直接跳过（防同题干不同选项串答案）
         if r_opts != opt_set:
             continue
@@ -304,6 +330,38 @@ def find_similar(question: str, options: list[str], qtype: str, threshold: float
         best["_score"] = best_score
         return best
     return None
+
+
+def find_stored_answer(question: str, options: list[str], qtype: str, trust_mode: str, threshold: float = 0.75) -> tuple[str | None, Answer | None, bool]:
+    """统一题库检索（兼容新旧 qkey 与老库数据）：
+    返回 (命中的 qkey 或 None, 选中的答案或 None, 题干是否已存在于题库)。
+    """
+    qkey_new = compute_qkey(question, options, qtype)
+    qkey_old = compute_legacy_qkey(question, options, qtype)
+
+    # 1) 新 qkey
+    q = get_question(qkey_new)
+    if q:
+        a = resolve_for_trust(qkey_new, trust_mode)
+        if a:
+            return qkey_new, a, True
+
+    # 2) 旧 qkey（库是 0.3.2 以前写入时 qkey 计算未剥选项前缀）
+    if qkey_old != qkey_new:
+        q_old = get_question(qkey_old)
+        if q_old:
+            a = resolve_for_trust(qkey_old, trust_mode)
+            if a:
+                return qkey_old, a, True
+
+    # 3) 相似检索（选项集合去前缀比对，防止带/不带 A. 前缀导致不命中）
+    exists = bool(q) or (qkey_old != qkey_new and bool(get_question(qkey_old)))
+    sim = find_similar(question, options, qtype, threshold)
+    if sim is not None:
+        a = resolve_for_trust(sim["qkey"], trust_mode)
+        if a:
+            return sim["qkey"], a, exists
+    return (qkey_new if q else None), None, exists
 
 
 # ---------- settings_kv ----------

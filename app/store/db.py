@@ -116,6 +116,21 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     is_active  INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+
+-- 原始提交历史：每一次答案提交（LLM/人工/爬取/核验）都保留一条，不合并
+CREATE TABLE IF NOT EXISTS answer_submissions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    qkey        TEXT NOT NULL,
+    answer      TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    provider    TEXT NOT NULL DEFAULT '',
+    model       TEXT NOT NULL DEFAULT '',
+    request_id  TEXT NOT NULL DEFAULT '',
+    latency_ms  INTEGER NOT NULL DEFAULT 0,
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_submissions_qkey ON answer_submissions(qkey, id);
 """
 
 # 内置题型种子（迁移时幂等插入）
@@ -150,7 +165,7 @@ def get_conn() -> sqlite3.Connection:
 
 
 # 迁移版本号（用 PRAGMA user_version 记录，避免每次启动重复全量写）
-MIGRATION_VERSION = 2
+MIGRATION_VERSION = 3
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

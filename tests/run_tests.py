@@ -459,6 +459,80 @@ class Test021Features(BaseCase):
         self.assertGreaterEqual(ver, 1)
 
 
+class Test030Features(BaseCase):
+    def test_submission_history_preserved(self):
+        from app.store import repository as repo
+        from app.store.models import AnswerSource, AnswerStatus
+        title, opts = "保留原始提交题", ["A", "B"]
+        qk = repo.compute_qkey(title, opts, "single")
+        repo.upsert_question(qk, title, repo.normalize(title), "single", opts)
+        # 同一答案提交两次 -> 主答案表仍只有一行，但提交历史有 2 条
+        repo.upsert_answer(qk, "A", AnswerSource.LLM, AnswerStatus.CANDIDATE, model="m1", provider="p1")
+        repo.upsert_answer(qk, "A", AnswerSource.LLM, AnswerStatus.CANDIDATE, model="m2", provider="p2")
+        self.assertEqual(len(repo.list_answers(qk)), 1)
+        subs = repo.list_submissions(qk)
+        self.assertEqual(len(subs), 2)
+        self.assertEqual(subs[0]["model"], "m2")  # 最新在前
+
+    def test_multi_verify_consensus_and_split(self):
+        from app.llm import verifier as vmod
+        # 建 3 个档案
+        ids = []
+        for i in range(3):
+            r = self.client.post("/api/admin/llm/profiles", json={
+                "name": f"M{i}", "base_url": f"http://m{i}.test/v1", "api_key": "k",
+                "model": f"model-{i}", "vision_model": f"model-{i}"})
+            ids.append(r.json()["id"])
+
+        # 场景1：两个模型答 A，一个答 B -> 共识 A（trusted）
+        def fake_chat_a(msgs, cfg, timeout=40):
+            ans = "B" if cfg["model"] == "model-2" else "A"
+            return ans, {"model": cfg["model"]}
+
+        with mock.patch.object(vmod, "chat_with_cfg", fake_chat_a):
+            r = self.client.post("/api/admin/verify", json={"title": "核验题", "type": "single", "options": ["A", "B"], "profile_ids": ids}).json()
+        self.assertTrue(r["consensus"])
+        self.assertEqual(r["final_answer"], "A")
+
+        # 场景2：A / B / C 各一票 -> 分歧，不转 trusted，全部 conflict
+        def fake_chat_split(msgs, cfg, timeout=40):
+            mapping = {"model-0": "甲", "model-1": "乙", "model-2": "丙"}
+            return mapping[cfg["model"]], {"model": cfg["model"]}
+
+        with mock.patch.object(vmod, "chat_with_cfg", fake_chat_split):
+            r2 = self.client.post("/api/admin/verify", json={"title": "分歧题", "type": "single", "options": ["甲", "乙", "丙"], "profile_ids": ids}).json()
+        self.assertFalse(r2["consensus"])
+        from app.store import repository as repo
+        qk = repo.compute_qkey("分歧题", ["甲", "乙", "丙"], "single")
+        statuses = [a.status.value for a in repo.list_answers(qk)]
+        self.assertTrue(all(s == "conflict" for s in statuses))
+
+    def test_ingest_web_scrape_trusted(self):
+        title = "网页采题测试题"
+        opts = ["苹果", "香蕉"]
+        # 先用大模型写一条候选错误答案（或直接调接口）
+        self.client.post("/search", json={"title": title, "type": "single", "options": opts})
+        # 采题入库：香蕉是正确答案 -> 采入即 trusted，并覆盖之前的 trusted（若有）
+        r = self.client.post("/api/ingest", json={"title": title, "type": "single", "options": opts, "answer": "香蕉"})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["results"][0]["ok"])
+        # 再搜该题应命中采题可信答案（不走 LLM）
+        r2 = self.client.post("/search", json={"title": title, "type": "single", "options": opts}).json()
+        self.assertEqual(r2["answer"], "香蕉")
+        self.assertEqual(r2["source"], "store")
+        # 详情页有 submissions
+        qk = r2 and r.json()["results"][0]["qkey"]
+        d = self.client.get(f"/api/admin/questions/{qk}/detail").json()
+        self.assertGreaterEqual(len(d["submissions"]), 1)
+
+    def test_verify_settings_api(self):
+        r = self.client.put("/api/admin/verify/settings", json={"enable_multi_verify": True, "verify_profile_ids": [1, 2]})
+        self.assertTrue(r.json()["ok"])
+        g = self.client.get("/api/admin/verify/settings").json()
+        self.assertTrue(g["enable_multi_verify"])
+        self.assertEqual(g["verify_profile_ids"], [1, 2])
+
+
 if __name__ == "__main__":
     verbosity = 2 if "-v" in sys.argv else 1
     loader = unittest.TestLoader()

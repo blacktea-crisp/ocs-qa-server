@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [0.3.0] - 2026-12-29
+
+### Added
+- **题库保留原始提交**：新增 `answer_submissions` 提交历史表（迁移 `user_version=3`）。每次答案写入（大模型/多模型核验/人工/网页采题）都会记录原始提交（来源档案/模型、答案原文、request_id、note、时间）；主答案表去重保持清爽。题库详情页新增「提交历史」展示。
+- **多模型核验同一题**：
+  - 设置页「多模型核验」面板：勾选参与核验的「提供商档案」 + 「未命中时自动多模型核验」开关（默认关）。
+  - 手动核验：题库详情页「多模型核验本题」按钮（`POST /api/admin/verify`），展示各模型答案、耗时与投票汇总。
+  - 投票规则：全部一致或严格多数一致（≥2 票且多于次高）→ 共识答案自动设为 **trusted 可信**；分歧 → 全部保留为 **conflict（待复核冲突）** 供人工确认，不自动覆盖。
+- **配套油猴采题脚本**（`userscript/ocs-harvester.user.js`）：在作业/考试交卷后的答案页一键采题。
+  - 浮窗「📥 采题入库」面板：「智能预提取」自动识别页内题目/选项/正确答案并预览（可编辑），或「LLM 辅助提取」（后端 `/api/ingest/extract` 用当前大模型解析页面文本）。
+  - 提交到 `POST /api/ingest`：采入**直接设为可信（trusted）**，且自动成为该题唯一可信答案（其它旧 trusted 降为候选）；来源标记 `web-scrape` 并记提交历史。支持单条/批量入库。
+
+### Changed
+- `upsert_answer` 新增可选参数 `model/provider/request_id/note/record_submission`，在写主表同时记录原始提交。
+
 ## [0.2.1] - 2026-11-05
 
 ### Added

@@ -1,12 +1,12 @@
 # OCS 自建题库后端系统
 
-![version](https://img.shields.io/badge/version-0.3.0-blue) ![python](https://img.shields.io/badge/python-3.11+-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+![version](https://img.shields.io/badge/version-0.3.1-blue) ![python](https://img.shields.io/badge/python-3.11+-green) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 面向 OCS 网课助手的**自建题库后端**：OCS 发来题目 → 先查题库 → 未命中调大模型（文本/识图）作答 → **每道题都入库** → **每步操作都记录** → 按 OCS `AnswererWrapper` 契约返回答案。附带**独立 Web 管理台**（Dashboard / 题库 / 日志 / 设置 / 服务启停）与 **Windows 系统托盘程序**（本机启停 + 配置）。
 
 技术栈：Python 3.11 + FastAPI + SQLite；前端零构建原生 HTML/JS；托盘纯标准库。
 
-> 当前版本 **v0.3.0**。变更见 [CHANGELOG.md](CHANGELOG.md)，路线图见 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
+> 当前版本 **v0.3.1**。变更见 [CHANGELOG.md](CHANGELOG.md)，路线图见 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 
 ## 文档索引
 - [架构说明](docs/ARCHITECTURE.md) · [OCS 接入指南](docs/OCS_INTEGRATION.md)
@@ -86,6 +86,7 @@ API 文档：<http://127.0.0.1:8000/docs>
 3. 在面板里填后端地址（默认 `http://127.0.0.1:8000`）和 Token（`.env` 的 `ADMIN_TOKEN`，默认 `changeme`）。
 4. 点「**智能预提取本页**」自动识别题目/选项/正确答案（不准就手改），或点「LLM 辅助提取」用后端大模型解析。
 5. 点「单独入库」或「全部提交入库」→ **采入即设为可信（trusted）**，下次 OCS 搜到该题直接命中返回。
+6. **去冗余（0.3.1）**：预提取/入库前默认自动剔除题号、题型标签、`A.` 选项前缀、`正确答案：` 前缀、`（你的答案…）` 附注、分值尾巴等冗余；也可手动点「🧹 全部去冗余」或单题「去冗余」，「↶ 撤销」可回退；面板内可配置自定义正则规则（`正则 => 替换内容`）。
 
 ## 接入 OCS
 

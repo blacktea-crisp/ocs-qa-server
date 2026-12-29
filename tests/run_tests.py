@@ -190,7 +190,7 @@ class TestLLM(BaseCase):
 
     def test_judgement(self):
         r = self.client.post("/search", json={"title": "天是蓝的吗", "type": "judgement", "options": ["正确", "错误"]})
-        self.assertIn(r.json()["answer"], ("正确", "错误"))
+        self.assertIn(r.json()["answer"], ("对", "错"))
 
     def test_completion(self):
         r = self.client.post("/search", json={"title": "水的化学式", "type": "completion", "options": []})
@@ -616,6 +616,46 @@ class Test033CacheFix(BaseCase):
         r = self.client.post("/search", json={"title": title, "type": "single", "options": clean_opts}).json()
         self.assertEqual(r["source"], "store")
         self.assertEqual(r["answer"], "卷积层")
+
+
+class Test035Judgement(BaseCase):
+    def test_judgement_letter_never_stored(self):
+        from app.llm.answerer import normalize_judgement_answer
+        self.assertEqual(normalize_judgement_answer("B", ["正确", "错误"]), "错")
+        self.assertEqual(normalize_judgement_answer("A", ["正确", "错误"]), "对")
+        self.assertEqual(normalize_judgement_answer("A", ["错误", "正确"]), "错")  # 选项乱序时按位置映射
+        self.assertEqual(normalize_judgement_answer(True), "对")
+        self.assertEqual(normalize_judgement_answer(False), "错")
+        self.assertEqual(normalize_judgement_answer("不正确"), "错")
+        self.assertEqual(normalize_judgement_answer("√"), "对")
+        self.assertEqual(normalize_judgement_answer("×"), "错")
+
+    def test_ingest_judgement_stores_dui_cuo(self):
+        r = self.client.post("/api/ingest", json={
+            "title": "梯度下降每次只用一个样本。( )", "type": "judgement",
+            "options": ["正确", "错误"], "answer": "B",
+        })
+        self.assertTrue(r.json()["results"][0]["ok"])
+        qk = r.json()["results"][0]["qkey"]
+        d = self.client.get(f"/api/admin/answers?qkey={qk}").json()
+        self.assertEqual(d["items"][0]["answer"], "错")
+        # 搜索返回 "错"（字符串，在 OCS 否定词库中）
+        r2 = self.client.post("/search", json={
+            "title": "梯度下降每次只用一个样本。( )", "type": "judgement", "options": ["正确", "错误"],
+        }).json()
+        self.assertEqual(r2["answer"], "错")
+        self.assertIsInstance(r2["answer"], str)
+
+    def test_target_qkey_in_real_db(self):
+        # 若当前默认库含用户上报的 qkey 则验证（单元测试使用临时库，这里直接测归一映射对应关系）
+        from app.llm.answerer import normalize_judgement_answer
+        self.assertEqual(normalize_judgement_answer("B", ["正确", "错误"]), "错")
+
+    def test_llm_judgement_b_returns_cuo(self):
+        from unittest import mock as _m
+        with _m.patch("app.llm.answerer.answer", lambda t, q, o: ("B", {"prompt_tokens": 1, "completion_tokens": 1, "_raw": "B"})):
+            r = self.client.post("/search", json={"title": "判断题测试B", "type": "judgement", "options": ["正确", "错误"]}).json()
+        self.assertEqual(r["answer"], "错")
 
 
 if __name__ == "__main__":
